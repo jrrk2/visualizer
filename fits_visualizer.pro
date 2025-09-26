@@ -1,0 +1,40 @@
+QT       += core gui widgets
+
+greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
+
+CONFIG += c++17 sdk_no_version_check
+
+# You can make your code fail to compile if it uses deprecated APIs.
+DEFINES += QT_DISABLE_DEPRECATED_BEFORE=0x060000
+
+SOURCES += \
+    main.cpp \
+    mainwindow.cpp
+
+HEADERS += \
+    mainwindow.h
+
+# CFitsIO library configuration
+# Adjust these paths based on your installation
+macx {
+    # For macOS (brew install cfitsio)
+    INCLUDEPATH += /opt/homebrew/include
+    LIBS += -L/opt/homebrew/lib -lcfitsio
+}
+
+unix:!macx {
+    # For Linux
+    CONFIG += link_pkgconfig
+    PKGCONFIG += cfitsio
+}
+
+win32 {
+    # For Windows - adjust paths as needed
+    INCLUDEPATH += C:/cfitsio/include
+    LIBS += -LC:/cfitsio/lib -lcfitsio
+}
+
+# Default rules for deployment.
+qnx: target.path = /tmp/$${TARGET}/bin
+else: unix:!android: target.path = /opt/$${TARGET}/bin
+!isEmpty(target.path): INSTALLS += target
