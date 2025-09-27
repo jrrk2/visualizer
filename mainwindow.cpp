@@ -766,6 +766,8 @@ bool MainWindow::readFitsWCS(const QString &filepath, FitsTile &tile)
     qDebug() << "          Center: RA=" << tile.ra << "Dec=" << tile.dec;
     qDebug() << "          FOV:" << tile.width << "x" << tile.height << "deg";
     qDebug() << "          CTYPE:" << tile.wcs->ctype[0] << tile.wcs->ctype[1];
+    qDebug() << "          CRPIX:" << tile.wcs->crpix[0] << tile.wcs->crpix[1];
+    qDebug() << "          CRVAL:" << tile.wcs->crval[0] << tile.wcs->crval[1];
     qDebug() << "          Filter:" << tile.filter;
     
     wcsvfree(&nwcs, &wcs);
