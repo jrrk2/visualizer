@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "fitstile.h"
 #include <QFileDialog>
 #include <QDir>
 #include <QGraphicsRectItem>
@@ -190,133 +191,6 @@ void MainWindow::scanDirectoryRecursive(const QString &path)
     }
 }
 
-bool MainWindow::readFitsWCS(const QString &filepath, FitsTile &tile)
-{
-    fitsfile *fptr;
-    int status = 0;
-    char card[FLEN_CARD];
-    
-    qDebug() << "      Attempting to open FITS file...";
-    
-    // Open FITS file
-    if (fits_open_file(&fptr, filepath.toStdString().c_str(), READONLY, &status)) {
-        char err_text[FLEN_ERRMSG];
-        fits_get_errstatus(status, err_text);
-        qDebug() << "      ERROR opening file:" << err_text << "(status:" << status << ")";
-        return false;
-    }
-    
-    tile.filename = filepath;
-    
-    // Read filter from PRIMARY header (before moving to SCI extension)
-    char filter1[FLEN_VALUE] = "";
-    char filter2[FLEN_VALUE] = "";
-    int tempStatus = 0;
-    
-    fits_read_key(fptr, TSTRING, "FILTER1", filter1, card, &tempStatus);
-    tempStatus = 0;
-    fits_read_key(fptr, TSTRING, "FILTER2", filter2, card, &tempStatus);
-    
-    QString f1 = QString(filter1).trimmed();
-    QString f2 = QString(filter2).trimmed();
-    
-    if (!f1.isEmpty() && !f2.isEmpty()) {
-        // Combine filters, skip CLEAR
-        if (f1.contains("CLEAR", Qt::CaseInsensitive)) {
-            tile.filter = f2;
-        } else if (f2.contains("CLEAR", Qt::CaseInsensitive)) {
-            tile.filter = f1;
-        } else {
-            tile.filter = f1 + "+" + f2;
-        }
-        qDebug() << "        Filter from primary: FILTER1=" << f1 << "FILTER2=" << f2 << "=> Combined:" << tile.filter;
-    }
-    
-    // Now try to move to SCI extension for WCS
-    int hdutype;
-    if (fits_movnam_hdu(fptr, IMAGE_HDU, (char*)"SCI", 1, &status) == 0) {
-        qDebug() << "        Found SCI extension, using it for WCS";
-        status = 0;
-    } else {
-        // Reset status and use primary HDU
-        status = 0;
-        fits_movabs_hdu(fptr, 1, &hdutype, &status);
-        qDebug() << "        Using primary HDU";
-    }
-    
-    // Read basic WCS keywords
-    double crval1 = 0, crval2 = 0;
-    int naxis1 = 0, naxis2 = 0;
-    tempStatus = 0;
-    
-    tempStatus = 0;
-    fits_read_key(fptr, TDOUBLE, "CRVAL1", &crval1, card, &tempStatus);
-    
-    tempStatus = 0;
-    fits_read_key(fptr, TDOUBLE, "CRVAL2", &crval2, card, &tempStatus);
-    
-    tempStatus = 0;
-    fits_read_key(fptr, TINT, "NAXIS1", &naxis1, card, &tempStatus);
-    
-    tempStatus = 0;
-    fits_read_key(fptr, TINT, "NAXIS2", &naxis2, card, &tempStatus);
-    
-    // Try CDELT first (simple WCS)
-    double cdelt1 = 0, cdelt2 = 0;
-    tempStatus = 0;
-    fits_read_key(fptr, TDOUBLE, "CDELT1", &cdelt1, card, &tempStatus);
-    if (tempStatus == 0) {
-        tempStatus = 0;
-        fits_read_key(fptr, TDOUBLE, "CDELT2", &cdelt2, card, &tempStatus);
-    }
-    
-    // If CDELT not found, try CD matrix (HST format)
-    if (cdelt1 == 0 || cdelt2 == 0) {
-        double cd1_1 = 0, cd1_2 = 0, cd2_1 = 0, cd2_2 = 0;
-        
-        tempStatus = 0;
-        fits_read_key(fptr, TDOUBLE, "CD1_1", &cd1_1, card, &tempStatus);
-        tempStatus = 0;
-        fits_read_key(fptr, TDOUBLE, "CD1_2", &cd1_2, card, &tempStatus);
-        tempStatus = 0;
-        fits_read_key(fptr, TDOUBLE, "CD2_1", &cd2_1, card, &tempStatus);
-        tempStatus = 0;
-        fits_read_key(fptr, TDOUBLE, "CD2_2", &cd2_2, card, &tempStatus);
-        
-        if (cd1_1 != 0 || cd2_2 != 0) {
-            // Calculate pixel scale from CD matrix
-            cdelt1 = std::sqrt(cd1_1 * cd1_1 + cd2_1 * cd2_1);
-            cdelt2 = std::sqrt(cd1_2 * cd1_2 + cd2_2 * cd2_2);
-            qDebug() << "        Using CD matrix: CD1_1=" << cd1_1 << "CD2_2=" << cd2_2;
-        }
-    }
-    
-    // Check if we have valid WCS
-    bool success = (crval1 != 0 || crval2 != 0) && (cdelt1 != 0 || cdelt2 != 0) && (naxis1 > 0 && naxis2 > 0);
-    
-    if (success) {
-        tile.ra = crval1;
-        tile.dec = crval2;
-        tile.width = std::abs(cdelt1 * naxis1);
-        tile.height = std::abs(cdelt2 * naxis2);
-        tile.pixelWidth = naxis1;
-        tile.pixelHeight = naxis2;
-        
-        qDebug() << "        SUCCESS: RA=" << crval1 << "Dec=" << crval2 
-                 << "PixelScale=" << cdelt1 << "," << cdelt2
-                 << "Size=" << naxis1 << "x" << naxis2
-                 << "FOV=" << tile.width << "x" << tile.height << "deg"
-                 << "Filter=" << tile.filter;
-    } else {
-        qDebug() << "        FAILED: Missing WCS (CRVAL1=" << crval1 << "CRVAL2=" << crval2
-                 << "CDELT=" << cdelt1 << "," << cdelt2 << "NAXIS=" << naxis1 << "x" << naxis2 << ")";
-    }
-    
-    fits_close_file(fptr, &status);
-    
-    return success;
-}
-
 bool MainWindow::readFitsImage(const QString &filepath, QImage &thumbnail, int maxSize)
 {
     fitsfile *fptr;
@@ -406,115 +280,6 @@ bool MainWindow::readFitsImage(const QString &filepath, QImage &thumbnail, int m
     return true;
 }
 
-void MainWindow::visualizeTilesWithThumbnails()
-{
-    if (tiles.isEmpty()) {
-        QMessageBox::information(this, "No Data", "Please scan for FITS files first.");
-        return;
-    }
-    
-    scene->clear();
-    statusBar()->showMessage("Generating thumbnails...");
-    
-    // Filter tiles based on selection
-    QVector<FitsTile> tilesToShow;
-    if (selectedFilter == "All Filters") {
-        tilesToShow = tiles;
-    } else {
-        for (const FitsTile &tile : tiles) {
-            if (tile.filter == selectedFilter) {
-                tilesToShow.append(tile);
-            }
-        }
-    }
-    
-    if (tilesToShow.isEmpty()) {
-        QMessageBox::information(this, "No Data", 
-            QString("No tiles found with filter: %1").arg(selectedFilter));
-        return;
-    }
-    
-    double minRA, maxRA, minDec, maxDec;
-    
-    // Calculate bounds based on filtered tiles
-    minRA = tilesToShow[0].ra - tilesToShow[0].width / 2.0;
-    maxRA = tilesToShow[0].ra + tilesToShow[0].width / 2.0;
-    minDec = tilesToShow[0].dec - tilesToShow[0].height / 2.0;
-    maxDec = tilesToShow[0].dec + tilesToShow[0].height / 2.0;
-    
-    for (const FitsTile &tile : tilesToShow) {
-        double left = tile.ra - tile.width / 2.0;
-        double right = tile.ra + tile.width / 2.0;
-        double bottom = tile.dec - tile.height / 2.0;
-        double top = tile.dec + tile.height / 2.0;
-        
-        minRA = std::min(minRA, left);
-        maxRA = std::max(maxRA, right);
-        minDec = std::min(minDec, bottom);
-        maxDec = std::max(maxDec, top);
-    }
-    
-    double raRange = maxRA - minRA;
-    double decRange = maxDec - minDec;
-    
-    if (raRange <= 0 || decRange <= 0) return;
-    
-    // Scale to fit canvas - degrees to pixels on screen
-    double scale = 1000.0 / std::max(raRange, decRange);
-    
-    int processedCount = 0;
-    for (const FitsTile &tile : tilesToShow) {
-        double x = (tile.ra - tile.width / 2.0 - minRA) * scale;
-        double y = (maxDec - (tile.dec + tile.height / 2.0)) * scale;
-        double w = tile.width * scale;
-        double h = tile.height * scale;
-        
-        // Calculate actual pixel scale for this tile
-        double pixelScaleRA = tile.width / tile.pixelWidth;  // degrees per pixel
-        double pixelScaleDec = tile.height / tile.pixelHeight;
-        double pixelScaleArcsec = std::max(pixelScaleRA, pixelScaleDec) * 3600.0; // arcsec/pixel
-        
-        // Try to load thumbnail
-        QImage thumbnail;
-        if (readFitsImage(tile.filename, thumbnail)) {
-            // Scale thumbnail to fit box
-            QImage scaled = thumbnail.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-            QGraphicsPixmapItem *pixItem = scene->addPixmap(QPixmap::fromImage(scaled));
-            pixItem->setPos(x, y);
-            pixItem->setToolTip(QString("%1\nFilter: %2\nPixel Scale: %3 arcsec/px\nSize: %4x%5 pixels")
-                .arg(QFileInfo(tile.filename).fileName())
-                .arg(tile.filter)
-                .arg(pixelScaleArcsec, 0, 'f', 3)
-                .arg(tile.pixelWidth)
-                .arg(tile.pixelHeight));
-            
-            // Add subtle border - use different color if pixel scale is unusual
-            QColor borderColor = (pixelScaleArcsec > 0.055 || pixelScaleArcsec < 0.045) 
-                ? QColor(255, 165, 0, 160)  // Orange for non-standard scale
-                : QColor(0, 120, 255, 128);  // Blue for standard scale
-            scene->addRect(x, y, w, h, QPen(borderColor, 2));
-        } else {
-            // Fallback to box if thumbnail fails
-            QGraphicsRectItem *rect = scene->addRect(x, y, w, h, 
-                QPen(Qt::blue, 2), QBrush(Qt::transparent));
-            rect->setToolTip(QString("%1\nFilter: %2\nPixel Scale: %3 arcsec/px")
-                .arg(QFileInfo(tile.filename).fileName())
-                .arg(tile.filter)
-                .arg(pixelScaleArcsec, 0, 'f', 3));
-        }
-        
-        processedCount++;
-        if (processedCount % 10 == 0) {
-            statusBar()->showMessage(QString("Processing thumbnails... %1/%2")
-                .arg(processedCount).arg(tilesToShow.size()));
-            QApplication::processEvents();
-        }
-    }
-    
-    view->fitInView(scene->sceneRect(), Qt::KeepAspectRatio);
-    statusBar()->showMessage(QString("Generated %1 thumbnails (%2)")
-        .arg(processedCount).arg(selectedFilter));
-}
 
 void MainWindow::onFilterChanged(const QString &filter)
 {
@@ -680,4 +445,331 @@ void MainWindow::onExportImage()
     
     image.save(filename);
     statusBar()->showMessage("Image exported: " + filename);
+}
+
+void MainWindow::visualizeTilesWithThumbnails()
+{
+    if (tiles.isEmpty()) {
+        QMessageBox::information(this, "No Data", "Please scan for FITS files first.");
+        return;
+    }
+    
+    scene->clear();
+    statusBar()->showMessage("Generating thumbnails...");
+    
+    // Filter tiles based on selection
+    QVector<FitsTile> tilesToShow;
+    if (selectedFilter == "All Filters") {
+        tilesToShow = tiles;
+    } else {
+        for (const FitsTile &tile : tiles) {
+            if (tile.filter == selectedFilter) {
+                tilesToShow.append(tile);
+            }
+        }
+    }
+    
+    if (tilesToShow.isEmpty()) {
+        QMessageBox::information(this, "No Data", 
+            QString("No tiles found with filter: %1").arg(selectedFilter));
+        return;
+    }
+    
+    double minRA, maxRA, minDec, maxDec;
+    
+    // Calculate bounds based on WCS corners of filtered tiles
+    bool first = true;
+    for (const FitsTile &tile : tilesToShow) {
+        if (!tile.wcs) continue;
+        
+        // Get all four corners using WCS
+        double corners[8]; // 4 corners * 2 coords
+        double pixcrd[8] = {1, 1,  // bottom-left
+                           (double)tile.pixelWidth, 1,  // bottom-right
+                           (double)tile.pixelWidth, (double)tile.pixelHeight,  // top-right
+                           1, (double)tile.pixelHeight};  // top-left
+        double imgcrd[8], phi[4], theta[4];
+        int stat[4];
+        
+        wcsp2s(tile.wcs, 4, 2, pixcrd, imgcrd, phi, theta, corners, stat);
+        
+        for (int i = 0; i < 4; i++) {
+            double ra = corners[i*2];
+            double dec = corners[i*2+1];
+            
+            if (first) {
+                minRA = maxRA = ra;
+                minDec = maxDec = dec;
+                first = false;
+            } else {
+                minRA = std::min(minRA, ra);
+                maxRA = std::max(maxRA, ra);
+                minDec = std::min(minDec, dec);
+                maxDec = std::max(maxDec, dec);
+            }
+        }
+    }
+    
+    double raRange = maxRA - minRA;
+    double decRange = maxDec - minDec;
+    
+    if (raRange <= 0 || decRange <= 0) return;
+    
+    // Scale to fit canvas - degrees to pixels on screen
+    double scale = 1000.0 / std::max(raRange, decRange);
+    
+    int processedCount = 0;
+    for (const FitsTile &tile : tilesToShow) {
+        if (!tile.wcs) continue;
+        
+        // Get the four corners in celestial coordinates
+        double pixcrd[8] = {1, 1,  
+                           (double)tile.pixelWidth, 1,  
+                           (double)tile.pixelWidth, (double)tile.pixelHeight,  
+                           1, (double)tile.pixelHeight};
+        double imgcrd[8], corners[8], phi[4], theta[4];
+        int stat[4];
+        
+        wcsp2s(tile.wcs, 4, 2, pixcrd, imgcrd, phi, theta, corners, stat);
+        
+        // Transform corners to screen coordinates
+        QPolygonF polygon;
+        for (int i = 0; i < 4; i++) {
+            double ra = corners[i*2];
+            double dec = corners[i*2+1];
+            double x = (ra - minRA) * scale;
+            double y = (maxDec - dec) * scale;
+            polygon << QPointF(x, y);
+        }
+        
+        // Get bounding rect for thumbnail placement
+        QRectF bounds = polygon.boundingRect();
+        
+        // Calculate actual pixel scale for this tile
+        double pixelScaleRA = tile.width / tile.pixelWidth;  // degrees per pixel
+        double pixelScaleDec = tile.height / tile.pixelHeight;
+        double pixelScaleArcsec = std::max(pixelScaleRA, pixelScaleDec) * 3600.0; // arcsec/pixel
+        
+        // Try to load thumbnail
+        QImage thumbnail;
+        if (readFitsImage(tile.filename, thumbnail)) {
+            // Create a transformed pixmap that matches WCS orientation
+            QPixmap pixmap = QPixmap::fromImage(thumbnail);
+            
+            // Calculate transformation from image space to world space
+            QTransform transform;
+            
+            // Map image corners to polygon corners
+            QPolygonF imageRect;
+            imageRect << QPointF(0, 0) 
+                     << QPointF(thumbnail.width(), 0)
+                     << QPointF(thumbnail.width(), thumbnail.height())
+                     << QPointF(0, thumbnail.height());
+            
+            QTransform::quadToQuad(imageRect, polygon, transform);
+            
+            QGraphicsPixmapItem *pixItem = scene->addPixmap(pixmap);
+            pixItem->setTransform(transform);
+            pixItem->setToolTip(QString("%1\nFilter: %2\nPixel Scale: %3 arcsec/px\nSize: %4x%5 pixels\nCTYPE: %6, %7")
+                .arg(QFileInfo(tile.filename).fileName())
+                .arg(tile.filter)
+                .arg(pixelScaleArcsec, 0, 'f', 3)
+                .arg(tile.pixelWidth)
+                .arg(tile.pixelHeight)
+                .arg(tile.wcs->ctype[0])
+                .arg(tile.wcs->ctype[1]));
+            
+            // Add border around the WCS footprint
+            QColor borderColor = (pixelScaleArcsec > 0.055 || pixelScaleArcsec < 0.045) 
+                ? QColor(255, 165, 0, 160)  // Orange for non-standard scale
+                : QColor(0, 120, 255, 128);  // Blue for standard scale
+            scene->addPolygon(polygon, QPen(borderColor, 2));
+        } else {
+            // Fallback to polygon if thumbnail fails
+            QGraphicsPolygonItem *polyItem = scene->addPolygon(polygon,
+                QPen(Qt::blue, 2), QBrush(Qt::transparent));
+            polyItem->setToolTip(QString("%1\nFilter: %2\nPixel Scale: %3 arcsec/px")
+                .arg(QFileInfo(tile.filename).fileName())
+                .arg(tile.filter)
+                .arg(pixelScaleArcsec, 0, 'f', 3));
+        }
+        
+        processedCount++;
+        if (processedCount % 10 == 0) {
+            statusBar()->showMessage(QString("Processing thumbnails... %1/%2")
+                .arg(processedCount).arg(tilesToShow.size()));
+            QApplication::processEvents();
+        }
+    }
+    
+    view->fitInView(scene->sceneRect(), Qt::KeepAspectRatio);
+    statusBar()->showMessage(QString("Generated %1 thumbnails (%2)")
+        .arg(processedCount).arg(selectedFilter));
+}
+
+bool MainWindow::readFitsWCS(const QString &filepath, FitsTile &tile)
+{
+    fitsfile *fptr;
+    int status = 0;
+    char card[FLEN_CARD];
+    
+    qDebug() << "      Attempting to open FITS file...";
+    
+    // Open FITS file
+    if (fits_open_file(&fptr, filepath.toStdString().c_str(), READONLY, &status)) {
+        char err_text[FLEN_ERRMSG];
+        fits_get_errstatus(status, err_text);
+        qDebug() << "      ERROR opening file:" << err_text << "(status:" << status << ")";
+        return false;
+    }
+    
+    tile.filename = filepath;
+    
+    // Read filter from PRIMARY header (before moving to SCI extension)
+    char filter1[FLEN_VALUE] = "";
+    char filter2[FLEN_VALUE] = "";
+    int tempStatus = 0;
+    
+    fits_read_key(fptr, TSTRING, "FILTER1", filter1, card, &tempStatus);
+    tempStatus = 0;
+    fits_read_key(fptr, TSTRING, "FILTER2", filter2, card, &tempStatus);
+    
+    QString f1 = QString(filter1).trimmed();
+    QString f2 = QString(filter2).trimmed();
+    
+    if (!f1.isEmpty() && !f2.isEmpty()) {
+        // Combine filters, skip CLEAR
+        if (f1.contains("CLEAR", Qt::CaseInsensitive)) {
+            tile.filter = f2;
+        } else if (f2.contains("CLEAR", Qt::CaseInsensitive)) {
+            tile.filter = f1;
+        } else {
+            tile.filter = f1 + "+" + f2;
+        }
+        qDebug() << "        Filter from primary: FILTER1=" << f1 << "FILTER2=" << f2 << "=> Combined:" << tile.filter;
+    }
+    
+    // Now try to move to SCI extension for WCS
+    int hdutype;
+    if (fits_movnam_hdu(fptr, IMAGE_HDU, (char*)"SCI", 1, &status) == 0) {
+        qDebug() << "        Found SCI extension, using it for WCS";
+        status = 0;
+    } else {
+        // Reset status and use primary HDU
+        status = 0;
+        fits_movabs_hdu(fptr, 1, &hdutype, &status);
+        qDebug() << "        Using primary HDU";
+    }
+    
+    // Get image dimensions
+    int naxis;
+    long naxes[2];
+    fits_get_img_dim(fptr, &naxis, &status);
+    fits_get_img_size(fptr, 2, naxes, &status);
+    
+    if (status != 0 || naxis < 2) {
+        fits_close_file(fptr, &status);
+        return false;
+    }
+    
+    tile.pixelWidth = naxes[0];
+    tile.pixelHeight = naxes[1];
+    
+    // Use WCSlib to parse WCS from header
+    int nreject, nwcs;
+    struct wcsprm *wcs;
+    
+    status = 0;
+    char *header;
+    int nkeyrec;
+    
+    // Read the entire header
+    if (fits_hdr2str(fptr, 1, NULL, 0, &header, &nkeyrec, &status)) {
+        qDebug() << "        ERROR reading header for WCS";
+        fits_close_file(fptr, &status);
+        return false;
+    }
+    
+    // Parse WCS using wcspih (parse image header)
+    if (wcspih(header, nkeyrec, WCSHDR_all, 2, &nreject, &nwcs, &wcs)) {
+        qDebug() << "        ERROR: wcspih failed";
+        free(header);
+        fits_close_file(fptr, &status);
+        return false;
+    }
+    
+    free(header);
+    
+    if (nwcs == 0) {
+        qDebug() << "        ERROR: No WCS found";
+        fits_close_file(fptr, &status);
+        return false;
+    }
+    
+    qDebug() << "        Found" << nwcs << "WCS structure(s)";
+    
+    // Set up the first WCS
+    if (wcsset(&wcs[0])) {
+        qDebug() << "        ERROR: wcsset failed";
+        wcsvfree(&nwcs, &wcs);
+        fits_close_file(fptr, &status);
+        return false;
+    }
+    
+    // Store WCS in tile
+    tile.wcs = (struct wcsprm*)malloc(sizeof(struct wcsprm));
+    tile.wcs->flag = -1;
+    wcscopy(1, &wcs[0], tile.wcs);
+    
+    // Calculate field center and corners using WCS
+    double pixcrd[8], imgcrd[8], world[8], phi[4], theta[4];
+    int stat[4];
+    
+    // Center pixel
+    pixcrd[0] = tile.pixelWidth / 2.0;
+    pixcrd[1] = tile.pixelHeight / 2.0;
+    
+    // Corners
+    pixcrd[2] = 1;                  // Bottom-left
+    pixcrd[3] = 1;
+    pixcrd[4] = tile.pixelWidth;    // Bottom-right
+    pixcrd[5] = 1;
+    pixcrd[6] = tile.pixelWidth;    // Top-right
+    pixcrd[7] = tile.pixelHeight;
+    
+    wcsp2s(tile.wcs, 4, 2, pixcrd, imgcrd, phi, theta, world, stat);
+    
+    // Center coordinates
+    tile.ra = world[0];
+    tile.dec = world[1];
+    
+    // Calculate field size from corners
+    double minRA = world[2], maxRA = world[2];
+    double minDec = world[3], maxDec = world[3];
+    
+    for (int i = 1; i < 4; i++) {
+        minRA = std::min(minRA, world[i*2]);
+        maxRA = std::max(maxRA, world[i*2]);
+        minDec = std::min(minDec, world[i*2+1]);
+        maxDec = std::max(maxDec, world[i*2+1]);
+    }
+    
+    tile.width = maxRA - minRA;
+    tile.height = maxDec - minDec;
+    
+    // Handle RA wrap around 0/360
+    if (tile.width > 180) {
+        tile.width = 360 - tile.width;
+    }
+    
+    qDebug() << "        SUCCESS with WCSlib:";
+    qDebug() << "          Center: RA=" << tile.ra << "Dec=" << tile.dec;
+    qDebug() << "          FOV:" << tile.width << "x" << tile.height << "deg";
+    qDebug() << "          CTYPE:" << tile.wcs->ctype[0] << tile.wcs->ctype[1];
+    qDebug() << "          Filter:" << tile.filter;
+    
+    wcsvfree(&nwcs, &wcs);
+    fits_close_file(fptr, &status);
+    
+    return true;
 }

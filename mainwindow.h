@@ -8,16 +8,7 @@
 #include <QString>
 #include <QComboBox>
 
-struct FitsTile {
-    QString filename;
-    double ra;      // Right Ascension (center)
-    double dec;     // Declination (center)
-    double width;   // Field width in degrees
-    double height;  // Field height in degrees
-    int pixelWidth;
-    int pixelHeight;
-    QString filter; // Filter name (e.g., F435W, F606W)
-};
+struct FitsTile;
 
 class MainWindow : public QMainWindow
 {

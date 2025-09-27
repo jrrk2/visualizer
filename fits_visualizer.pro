@@ -18,20 +18,20 @@ HEADERS += \
 # Adjust these paths based on your installation
 macx {
     # For macOS (brew install cfitsio)
-    INCLUDEPATH += /opt/homebrew/include
-    LIBS += -L/opt/homebrew/lib -lcfitsio
+    INCLUDEPATH += /opt/homebrew/include /opt/homebrew/Cellar/wcslib/8.4/include/wcslib-8.4
+    LIBS += -L/opt/homebrew/lib -lcfitsio -lwcs
 }
 
 unix:!macx {
     # For Linux
     CONFIG += link_pkgconfig
-    PKGCONFIG += cfitsio
+    PKGCONFIG += cfitsio wcslib
 }
 
 win32 {
     # For Windows - adjust paths as needed
     INCLUDEPATH += C:/cfitsio/include
-    LIBS += -LC:/cfitsio/lib -lcfitsio
+    LIBS += -LC:/cfitsio/lib -lcfitsio -LC:/wcslib/lib -lwcs
 }
 
 # Default rules for deployment.
