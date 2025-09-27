@@ -10,16 +10,11 @@ DEFINES += QT_DISABLE_DEPRECATED_BEFORE=0x060000
 SOURCES += \
     main.cpp \
     mainwindow.cpp \
-    MemoryMappedStacker.cpp \
-    WcsAstrometricStacker.cpp
 
 HEADERS += \
     fitstile.h \
     mainwindow.h \
-    MemoryMappedStacker.h \
     moc_predefs.h \
-    struct.h \
-    WcsAstrometricStacker.h \
 
 # CFitsIO library configuration
 # Adjust these paths based on your installation
